@@ -20,7 +20,6 @@ const STATUS_LABELS = { before: "before tracking started", open: "still open", f
 const ui = {
   screen: "today",
   viewMonth: null,
-  habitRange: "d7",
 };
 
 let db = null;
@@ -256,18 +255,6 @@ function shortDate(key) {
   return parseDate(key).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function percentText(stat) {
-  if (!stat) return "—";
-  return `${stat.percent}%`;
-}
-
-function streakLine(streak, best) {
-  if (streak > 0 && best > streak) return `${streak} day streak · best ${best}`;
-  if (streak > 0) return `${streak} day streak`;
-  if (best > 0) return `Best ${best} days`;
-  return "No streak yet";
-}
-
 function weekKeys(active) {
   const start = parseDate(active);
   start.setDate(start.getDate() - start.getDay());
@@ -324,23 +311,19 @@ function renderDay(data, date) {
   return `<button type="button" class="back" data-action="nav" data-screen="progress">Back to Progress</button><p class="brand">Edit day</p><h1 tabindex="-1">${esc(prettyDate(date))}</h1>${renderScore(count, note)}${renderHabits(data, date)}`;
 }
 
-function renderWeek(data, active, stats) {
+function renderWeek(data, active) {
   const keys = weekKeys(active);
-  const ranges = { d7: "Last 7 days", percent30: "Last 30 days", ytd: "Year to date", all: "Since I started" };
-  const options = Object.entries(ranges).map(([value, label]) =>
-    `<option value="${value}" ${ui.habitRange === value ? "selected" : ""}>${label}</option>`
-  ).join("");
   const head = `<div class="dow">${keys.map((key) => `<span>${WEEKDAYS[parseDate(key).getDay()]}</span>`).join("")}</div>`;
-  const rows = stats.habits.map((habit) => {
+  const rows = HABITS.map((habit) => {
     const dots = keys.map((key) => {
       const status = habitCellStatus(data, key, active, habit.id);
       const disabled = status === "future" || status === "before";
       const label = `${habit.name} on ${prettyDate(key)}, ${STATUS_LABELS[status] || status}`;
       return `<button type="button" class="dot ${status}" data-action="open-day" data-date="${key}" data-habit="${habit.id}" aria-label="${esc(label)}" ${disabled ? "disabled" : ""}><span class="status-mark" aria-hidden="true">${STATUS_MARKS[status] || ""}</span></button>`;
     }).join("");
-    return `<div class="hrow"><div class="hrow-top"><span class="hrow-name">${esc(habit.name)}</span><span class="hrow-pct">${percentText(habit[ui.habitRange])}<small>${habit[ui.habitRange] ? `${habit[ui.habitRange].done}/${habit[ui.habitRange].total} days` : "No days counted yet"}</small></span></div><p class="hrow-sub">${esc(streakLine(habit.streak, habit.best))}</p><div class="dots">${dots}</div></div>`;
+    return `<div class="hrow"><div class="hrow-name">${esc(habit.name)}</div><div class="dots">${dots}</div></div>`;
   }).join("");
-  return `<section class="panel"><h2>This week</h2><label class="range-label" for="habit-range">Habit consistency period</label><select id="habit-range">${options}</select>${head}${rows}</section>`;
+  return `<section class="panel"><h2>This week</h2>${head}${rows}</section>`;
 }
 
 function renderCalendar(data, active) {
@@ -357,13 +340,13 @@ function renderCalendar(data, active) {
     const today = key === active ? " is-today" : "";
     return `<button type="button" class="cal-day ${status}${today}" data-action="open-day" data-date="${key}" aria-label="${esc(prettyDate(key))}, ${STATUS_LABELS[status] || status}" ${key === active ? 'aria-current="date"' : ""} ${disabled ? "disabled" : ""}>${index + 1}<span class="status-mark" aria-hidden="true">${STATUS_MARKS[status] || ""}</span></button>`;
   }).join("");
-  return `<section id="progress-calendar" class="panel"><div class="month-bar"><button type="button" class="month-nav" data-action="month" data-delta="-1" aria-label="Previous month">‹</button><h2 id="calendar-month">${esc(prettyMonth(month))}</h2><button type="button" class="month-nav" data-action="month" data-delta="1" aria-label="Next month">›</button></div><div class="dow">${WEEKDAYS.map((day) => `<span>${day}</span>`).join("")}</div><div class="cal">${blanks}${cells}</div><ul class="legend"><li><span class="swatch complete" aria-hidden="true">✓</span> Complete</li><li><span class="swatch partial" aria-hidden="true">◐</span> Partial</li><li><span class="swatch missed" aria-hidden="true">–</span> Missed</li></ul></section>`;
+  return `<section id="progress-calendar" class="panel"><div class="month-bar"><button type="button" class="month-nav" data-action="month" data-delta="-1" aria-label="Previous month">Previous</button><h2 id="calendar-month">${esc(prettyMonth(month))}</h2><button type="button" class="month-nav" data-action="month" data-delta="1" aria-label="Next month">Next</button></div><div class="dow">${WEEKDAYS.map((day) => `<span>${day}</span>`).join("")}</div><div class="cal">${blanks}${cells}</div><ul class="legend"><li><span class="swatch complete" aria-hidden="true">✓</span> Complete</li><li><span class="swatch partial" aria-hidden="true">◐</span> Partial</li><li><span class="swatch missed" aria-hidden="true">–</span> Missed</li></ul></section>`;
 }
 
 function renderProgress(data, active) {
   const stats = buildStats(data, active);
   const tile = (stat, label) => `<div class="tile"><div class="tile-value">${stat ? `${stat.percent}%` : "—"}</div><span class="tile-label">${label}</span>${stat ? `<span class="tile-label">${stat.done}/${stat.total} days</span>` : ""}</div>`;
-  return `<p class="brand">Daily</p><h1 tabindex="-1">Progress</h1><div class="summary"><div class="tile streak"><div class="tile-value">${stats.overall.streak}</div><span class="tile-label">day streak${stats.overall.best ? ` · best ${stats.overall.best}` : ""}</span></div>${tile(stats.overall.d7, "7 days")}${tile(stats.overall.d30, "30 days")}${tile(stats.overall.d90, "90 days")}${tile(stats.overall.ytd, "Year to date")}${tile(stats.overall.all, "Since I started")}</div><p class="footnote">Full days, counting from ${esc(shortDate(data.startDate))}. An open day counts once all eight habits are checked or the day ends. Today is ${doneCount(data, active)} of ${HABITS.length}.</p>${renderWeek(data, active, stats)}${renderCalendar(data, active)}`;
+  return `<p class="brand">Daily</p><h1 tabindex="-1">Progress</h1><div class="summary"><div class="tile streak"><div class="tile-value">${stats.overall.streak}</div><span class="tile-label">day streak${stats.overall.best ? ` · best ${stats.overall.best}` : ""}</span></div>${tile(stats.overall.d7, "7 days")}${tile(stats.overall.d30, "30 days")}${tile(stats.overall.d90, "90 days")}${tile(stats.overall.ytd, "Year to date")}${tile(stats.overall.all, "Since I started")}</div><p class="footnote">Full days, counting from ${esc(shortDate(data.startDate))}. An open day counts once all eight habits are checked or the day ends. Today is ${doneCount(data, active)} of ${HABITS.length}.</p>${renderWeek(data, active)}${renderCalendar(data, active)}`;
 }
 
 function renderGuide() {
@@ -373,8 +356,8 @@ function renderGuide() {
     <p>A fresh checklist opens at 2:00 a.m. local time. The previous day stays open until then.</p></section>
     <section class="panel guide"><h2>See your consistency</h2>
     <p>Open Progress for your current and best full-day streaks and the share of days you finished all eight habits. Compare the last 7, 30, or 90 days, the current calendar year, or your history since you started.</p>
-    <p>Use the habit consistency window to see each habit’s own completion rate. The markers show the current week. Streaks count consecutive days, and an open day can still extend your streak.</p>
-    <p>Tap a date on the calendar to update past checkmarks. Counts begin on your first day of tracking. Your history is stored in this browser, so keep using the same browser to see it.</p></section>`;
+    <p>This week shows each habit’s daily checkmarks for the current week. Streaks count consecutive days, and an open day can still extend your streak.</p>
+    <p>Use Previous and Next or swipe across the calendar to browse months. Tap a date to update past checkmarks. Counts begin on your first day of tracking. Your history is stored in this browser, so keep using the same browser to see it.</p></section>`;
 }
 
 function renderNav() {
@@ -463,25 +446,39 @@ function onClick(event) {
     document.querySelector("h1").focus({ preventScroll: true });
     return;
   }
-  if (action === "month") {
-    const delta = button.dataset.delta;
-    ui.viewMonth = shiftMonth(ui.viewMonth, Number(delta));
-    const now = new Date();
-    document.getElementById("progress-calendar").outerHTML = renderCalendar(load(now), activeDateKey(now));
-    document.querySelector(`.month-nav[data-delta="${delta}"]`).focus({ preventScroll: true });
-    document.getElementById("announcement").textContent = prettyMonth(ui.viewMonth);
-  }
+  if (action === "month") changeMonth(button.dataset.delta, true);
+}
+
+function changeMonth(delta, restoreFocus = false) {
+  const calendar = document.getElementById("progress-calendar");
+  if (!calendar) return;
+  const now = new Date();
+  ui.viewMonth = shiftMonth(ui.viewMonth, Number(delta));
+  calendar.outerHTML = renderCalendar(load(now), activeDateKey(now));
+  if (restoreFocus) document.querySelector(`.month-nav[data-delta="${delta}"]`).focus({ preventScroll: true });
+  document.getElementById("announcement").textContent = prettyMonth(ui.viewMonth);
 }
 
 function boot() {
   const root = document.getElementById("app");
   root.addEventListener("click", onClick);
-  root.addEventListener("change", (event) => {
-    if (event.target.id !== "habit-range") return;
-    ui.habitRange = event.target.value;
-    render();
-    document.getElementById("habit-range").focus({ preventScroll: true });
-  });
+  let swipeStart;
+  root.addEventListener("touchstart", (event) => {
+    swipeStart = event.touches.length === 1 && event.target.closest("#progress-calendar")
+      ? event.touches[0]
+      : null;
+  }, { passive: true });
+  root.addEventListener("touchcancel", () => { swipeStart = null; });
+  root.addEventListener("touchend", (event) => {
+    if (!swipeStart) return;
+    const end = event.changedTouches[0];
+    const dx = end.clientX - swipeStart.clientX;
+    const dy = end.clientY - swipeStart.clientY;
+    swipeStart = null;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+    if (event.cancelable) event.preventDefault();
+    changeMonth(dx < 0 ? 1 : -1);
+  }, { passive: false });
   render();
   window.setInterval(() => {
     if (boundaryStamp(new Date()) !== shownStamp) render();

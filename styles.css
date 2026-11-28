@@ -291,30 +291,7 @@ h1 {
 .hrow { padding: 12px 0; border-top: 1px solid var(--line); }
 .dow + .hrow { border-top: 0; padding-top: 4px; }
 
-.hrow-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.hrow-name { font-weight: 600; font-size: 1rem; }
-.hrow-pct {
-  font-family: "Iowan Old Style", Palatino, Georgia, serif;
-  font-size: 1.25rem;
-  text-align: right;
-  line-height: 1;
-}
-.hrow-pct small {
-  display: block;
-  margin-top: 3px;
-  font-family: system-ui, sans-serif;
-  font-size: .8125rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.hrow-sub { margin: 6px 0 8px; color: var(--muted); font-size: .875rem; }
+.hrow-name { font-weight: 600; margin-bottom: 4px; }
 
 .dot, .cal-day {
   position: relative;
@@ -340,10 +317,12 @@ h1 {
   border: 1px dotted var(--line-strong);
 }
 
+#progress-calendar { touch-action: pan-y pinch-zoom; }
+
 .month-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 4px;
   text-align: center;
   margin-bottom: 12px;
@@ -354,11 +333,13 @@ h1 {
 .month-nav {
   min-width: 44px;
   min-height: 44px;
-  border-radius: 50%;
+  padding: 4px;
+  border-radius: 10px;
   border: 1px solid var(--line);
-  color: var(--ink);
-  font-size: 1.125rem;
-  line-height: 1;
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .cal {
@@ -467,23 +448,6 @@ button:enabled:active { background-color: var(--accent-soft); }
 
 @media (prefers-contrast: more) {
   :root { --muted: var(--ink); --line: var(--line-strong); }
-}
-
-.range-label {
-  display: block;
-  margin-top: 12px;
-  font-size: 0.875rem;
-}
-
-#habit-range {
-  width: 100%;
-  margin: 6px 0 12px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--card);
-  color: inherit;
-  font: inherit;
 }
 
 .guide p {
