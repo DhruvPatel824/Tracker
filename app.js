@@ -1,0 +1,483 @@
+"use strict";
+
+const HABITS = [
+  { id: "puja", name: "Puja" },
+  { id: "swamini", name: "Read Swamini Vato" },
+  { id: "vachanamrut", name: "Read Vachanamrut" },
+  { id: "reading", name: "Reading", hint: "15 pages" },
+  { id: "deepwork", name: "Deep work", hint: "Homework and other" },
+  { id: "workout", name: "Workout", hint: "Jump rope or basketball, and 10 pushups morning and night" },
+  { id: "darshan", name: "Watch Guruhari darshan" },
+  { id: "katha", name: "Listen to katha" },
+];
+
+const GRACE_HOURS = 2;
+const STORAGE_KEY = "daily-habits-v1";
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+const ui = {
+  screen: "today",
+  viewMonth: null,
+  habitRange: "d7",
+};
+
+let db = null;
+let shownStamp = null;
+
+function boundaryStamp(now) {
+  return `${activeDateKey(now)}|${formatDate(now)}`;
+}
+
+function formatDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function parseDate(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function addDays(date, amount) {
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  next.setDate(next.getDate() + amount);
+  return next;
+}
+
+function activeDateKey(now) {
+  return formatDate(now.getHours() < GRACE_HOURS ? addDays(now, -1) : now);
+}
+
+function blankDay() {
+  return Object.fromEntries(HABITS.map((habit) => [habit.id, false]));
+}
+
+function habitDone(data, date, id) {
+  const day = data.days && data.days[date];
+  return !!(day && day[id]);
+}
+
+function doneCount(data, date) {
+  return HABITS.filter((habit) => habitDone(data, date, habit.id)).length;
+}
+
+function dayComplete(data, date) {
+  return doneCount(data, date) === HABITS.length;
+}
+
+function datesInWindow(active, start, days) {
+  const keys = [];
+  const end = parseDate(active);
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const key = formatDate(addDays(end, -i));
+    if (key >= start) keys.push(key);
+  }
+  return keys;
+}
+
+function rate(data, active, start, days, predicate) {
+  const keys = datesInWindow(active, start, days);
+  let done = 0;
+  let total = 0;
+  keys.forEach((key) => {
+    const complete = predicate(key);
+    if (key === active && !complete) return;
+    total += 1;
+    if (complete) done += 1;
+  });
+  if (total === 0) return null;
+  return { done, total, percent: Math.round((done / total) * 100) };
+}
+
+function currentStreak(data, active, start, predicate) {
+  let cursor = parseDate(active);
+  let count = 0;
+  if (predicate(active)) {
+    count = 1;
+    cursor = addDays(cursor, -1);
+  } else {
+    cursor = addDays(cursor, -1);
+  }
+  while (formatDate(cursor) >= start && predicate(formatDate(cursor))) {
+    count += 1;
+    cursor = addDays(cursor, -1);
+  }
+  return count;
+}
+
+function longestStreak(data, active, start, predicate) {
+  let best = 0;
+  let run = 0;
+  let cursor = parseDate(start);
+  const end = parseDate(active);
+  while (cursor <= end) {
+    const key = formatDate(cursor);
+    if (predicate(key)) {
+      run += 1;
+      if (run > best) best = run;
+    } else if (key !== active) {
+      run = 0;
+    }
+    cursor = addDays(cursor, 1);
+  }
+  return best;
+}
+
+function habitPredicate(data, id) {
+  return (date) => habitDone(data, date, id);
+}
+
+function dayPredicate(data) {
+  return (date) => dayComplete(data, date);
+}
+
+function buildStats(data, active) {
+  const start = data.startDate;
+  const yearStart = active.slice(0, 4) + "-01-01";
+  function since(first, predicate) {
+    let done = 0;
+    let total = 0;
+    for (let cursor = parseDate(first); formatDate(cursor) <= active; cursor = addDays(cursor, 1)) {
+      const key = formatDate(cursor);
+      const complete = predicate(key);
+      if (key === active && !complete) break;
+      total += 1;
+      if (complete) done += 1;
+    }
+    return total ? { done, total, percent: Math.round(done / total * 100) } : null;
+  }
+  const ytdStart = start > yearStart ? start : yearStart;
+  const fullDay = dayPredicate(data);
+  return {
+    overall: {
+      d7: rate(data, active, start, 7, dayPredicate(data)),
+      d30: rate(data, active, start, 30, dayPredicate(data)),
+      d90: rate(data, active, start, 90, fullDay),
+      ytd: since(ytdStart, fullDay),
+      all: since(start, fullDay),
+      streak: currentStreak(data, active, start, dayPredicate(data)),
+      best: longestStreak(data, active, start, dayPredicate(data)),
+    },
+    habits: HABITS.map((habit) => {
+      const predicate = habitPredicate(data, habit.id);
+      return {
+        ...habit,
+        percent30: rate(data, active, start, 30, predicate),
+        d7: rate(data, active, start, 7, predicate),
+        ytd: since(ytdStart, predicate),
+        all: since(start, predicate),
+        streak: currentStreak(data, active, start, predicate),
+        best: longestStreak(data, active, start, predicate),
+      };
+    }),
+  };
+}
+
+function dayStatus(data, key, active) {
+  const count = doneCount(data, key);
+  if (count === HABITS.length) return "complete";
+  if (count > 0) return "partial";
+  if (key === active) return "open";
+  if (key < data.startDate) return "before";
+  if (key > active) return "future";
+  return "missed";
+}
+
+function habitCellStatus(data, key, active, id) {
+  if (key > active) return "future";
+  if (key < data.startDate) return "before";
+  if (habitDone(data, key, id)) return "done";
+  if (key === active) return "open";
+  return "missed";
+}
+
+function freshState(now) {
+  return { startDate: activeDateKey(now), days: {} };
+}
+
+function load(now) {
+  if (db) return db;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.startDate === "string" && parsed.days && typeof parsed.days === "object") {
+        db = parsed;
+        return db;
+      }
+    }
+  } catch (error) {
+    db = null;
+  }
+  db = freshState(now || new Date());
+  save();
+  return db;
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  } catch (error) {
+    /* Private mode can block storage; the session copy still works. */
+  }
+}
+
+function esc(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char]));
+}
+
+function prettyDate(key) {
+  return parseDate(key).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
+}
+
+function prettyMonth(monthKey) {
+  const [y, m] = monthKey.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function shortDate(key) {
+  return parseDate(key).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function percentText(stat) {
+  if (!stat) return "—";
+  return `${stat.percent}%`;
+}
+
+function streakLine(streak, best) {
+  if (streak > 0 && best > streak) return `${streak} day streak · best ${best}`;
+  if (streak > 0) return `${streak} day streak`;
+  if (best > 0) return `Best ${best} days`;
+  return "No streak yet";
+}
+
+function weekKeys(active) {
+  const start = parseDate(active);
+  start.setDate(start.getDate() - start.getDay());
+  return Array.from({ length: 7 }, (_, index) => formatDate(addDays(start, index)));
+}
+
+function shiftMonth(monthKey, delta) {
+  const [y, m] = monthKey.split("-").map(Number);
+  const next = new Date(y, m - 1 + delta, 1);
+  return formatDate(next).slice(0, 7);
+}
+
+function renderHabits(data, date) {
+  return `<ul class="habits">${HABITS.map((habit) => {
+    const done = habitDone(data, date, habit.id);
+    const hint = habit.hint ? `<span class="habit-hint">${esc(habit.hint)}</span>` : "";
+    return `<li><button type="button" class="habit${done ? " done" : ""}" data-action="toggle" data-date="${date}" data-habit="${habit.id}" aria-pressed="${done}" aria-label="${esc(habit.name)}, ${done ? "done" : "not done"}"><span class="box" aria-hidden="true"></span><span><span class="habit-name">${esc(habit.name)}</span>${hint}</span></button></li>`;
+  }).join("")}</ul>`;
+}
+
+function renderScore(count, note) {
+  const complete = count === HABITS.length;
+  const amount = (count / HABITS.length) * 100;
+  const ring = count > 0
+    ? `<circle class="ring-fg" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray="${amount} 100" transform="rotate(-90 18 18)"></circle>`
+    : "";
+  return `<section class="score"><svg class="ring${complete ? " complete" : ""}" viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-bg" cx="18" cy="18" r="15.5"></circle>${ring}</svg><div class="score-copy"><div class="score-count" role="status">${count} of ${HABITS.length}</div><div class="score-note">${esc(note)}</div></div></section>`;
+}
+
+function todayNote(data, active) {
+  const predicate = dayPredicate(data);
+  if (predicate(active)) return "All eight done";
+  const streak = currentStreak(data, active, data.startDate, predicate);
+  if (streak > 0) return `${streak} day streak`;
+  const best = longestStreak(data, active, data.startDate, predicate);
+  if (best > 0) return `Best streak was ${best} days`;
+  return "A full day is all eight";
+}
+
+function renderToday(data, now) {
+  const active = activeDateKey(now);
+  const clock = formatDate(now);
+  const grace = clock !== active
+    ? `<p class="grace now">Past midnight. ${esc(prettyDate(active))} stays open until 2:00 AM.</p>`
+    : `<p class="grace">Late night still counts. The day turns over at 2:00 AM.</p>`;
+  const note = todayNote(data, active);
+  return `<p class="brand">Daily</p><h1>${esc(prettyDate(active))}</h1>${renderScore(doneCount(data, active), note)}${grace}${renderHabits(data, active)}`;
+}
+
+function renderDay(data, date) {
+  const count = doneCount(data, date);
+  const note = count === HABITS.length ? "All eight done" : "Tap a habit to update this day";
+  return `<button type="button" class="back" data-action="nav" data-screen="progress">← Progress</button><p class="brand">Edit day</p><h1>${esc(prettyDate(date))}</h1>${renderScore(count, note)}${renderHabits(data, date)}`;
+}
+
+function renderWeek(data, active, stats) {
+  const keys = weekKeys(active);
+  const ranges = { d7: "Last 7 days", percent30: "Last 30 days", ytd: "Year to date", all: "Since I started" };
+  const options = Object.entries(ranges).map(([value, label]) =>
+    `<option value="${value}" ${ui.habitRange === value ? "selected" : ""}>${label}</option>`
+  ).join("");
+  const head = `<div class="dow">${keys.map((key) => `<span>${WEEKDAYS[parseDate(key).getDay()]}</span>`).join("")}</div>`;
+  const rows = stats.habits.map((habit) => {
+    const dots = keys.map((key) => {
+      const status = habitCellStatus(data, key, active, habit.id);
+      const disabled = status === "future" || status === "before";
+      const label = `${habit.name} on ${prettyDate(key)}, ${status}`;
+      return `<button type="button" class="dot ${status}" data-action="open-day" data-date="${key}" aria-label="${esc(label)}" ${disabled ? "disabled" : ""}></button>`;
+    }).join("");
+    return `<div class="hrow"><div class="hrow-top"><span class="hrow-name">${esc(habit.name)}</span><span class="hrow-pct">${percentText(habit[ui.habitRange])}<small>${habit[ui.habitRange] ? `${habit[ui.habitRange].done}/${habit[ui.habitRange].total} days` : "No days counted yet"}</small></span></div><p class="hrow-sub">${esc(streakLine(habit.streak, habit.best))}</p><div class="dots">${dots}</div></div>`;
+  }).join("");
+  return `<section class="panel"><h2>This week</h2><label class="range-label" for="habit-range">Habit consistency window</label><select id="habit-range">${options}</select>${head}${rows}</section>`;
+}
+
+function renderCalendar(data, active) {
+  const month = ui.viewMonth || active.slice(0, 7);
+  ui.viewMonth = month;
+  const [year, monthNumber] = month.split("-").map(Number);
+  const first = new Date(year, monthNumber - 1, 1);
+  const count = new Date(year, monthNumber, 0).getDate();
+  const blanks = Array.from({ length: first.getDay() }, () => `<span></span>`).join("");
+  const cells = Array.from({ length: count }, (_, index) => {
+    const key = formatDate(new Date(year, monthNumber - 1, index + 1));
+    const status = dayStatus(data, key, active);
+    const disabled = status === "future" || status === "before";
+    const today = key === active ? " is-today" : "";
+    return `<button type="button" class="cal-day ${status}${today}" data-action="open-day" data-date="${key}" aria-label="${esc(prettyDate(key))}, ${status}" ${disabled ? "disabled" : ""}>${index + 1}</button>`;
+  }).join("");
+  const startMonth = data.startDate.slice(0, 7);
+  const activeMonth = active.slice(0, 7);
+  return `<section class="panel"><div class="month-bar"><button type="button" class="month-nav" data-action="month" data-delta="-1" aria-label="Previous month" ${month <= startMonth ? "disabled" : ""}>‹</button><h2>${esc(prettyMonth(month))}</h2><button type="button" class="month-nav" data-action="month" data-delta="1" aria-label="Next month" ${month >= activeMonth ? "disabled" : ""}>›</button></div><div class="dow">${WEEKDAYS.map((day) => `<span>${day}</span>`).join("")}</div><div class="cal">${blanks}${cells}</div><ul class="legend"><li><i class="swatch complete"></i> Complete</li><li><i class="swatch partial"></i> Partial</li><li><i class="swatch missed"></i> Missed</li></ul></section>`;
+}
+
+function renderProgress(data, active) {
+  const stats = buildStats(data, active);
+  const tile = (stat, label) => `<div class="tile"><div class="tile-value">${stat ? `${stat.percent}%` : "—"}</div><span class="tile-label">${label}</span>${stat ? `<span class="tile-label">${stat.done}/${stat.total} days</span>` : ""}</div>`;
+  return `<p class="brand">Daily</p><h1>Progress</h1><div class="summary"><div class="tile streak"><div class="tile-value">${stats.overall.streak}</div><span class="tile-label">day streak${stats.overall.best ? ` · best ${stats.overall.best}` : ""}</span></div>${tile(stats.overall.d7, "7 days")}${tile(stats.overall.d30, "30 days")}${tile(stats.overall.d90, "90 days")}${tile(stats.overall.ytd, "Year to date")}${tile(stats.overall.all, "Since I started")}</div><p class="footnote">Full days, counting from ${esc(shortDate(data.startDate))}. An open day counts once all eight habits are checked or the day ends. Today is ${doneCount(data, active)} of ${HABITS.length}.</p>${renderWeek(data, active, stats)}${renderCalendar(data, active)}`;
+}
+
+function renderGuide() {
+  return `<p class="brand">Daily</p><h1>How to use it</h1>
+    <section class="panel guide"><h2>Check in each day</h2>
+    <p>Open Today and tap each habit when you finish it. Tap it again to undo a check. For Reading, check it after 15 pages. For Workout, use the daily checklist note as your guide.</p>
+    <p>A fresh checklist opens at 2:00 a.m. local time. The previous day stays open until then.</p></section>
+    <section class="panel guide"><h2>See your consistency</h2>
+    <p>Open Progress for your current and best full-day streaks and the share of days you finished all eight habits. Compare the last 7, 30, or 90 days, the current calendar year, or your history since you started.</p>
+    <p>Use the habit consistency window to see each habit’s own completion rate. The dots always show the current week. Streaks count consecutive days, and an open day can still extend your streak.</p>
+    <p>Tap a date on the calendar to update past checkmarks. Counts begin on your first day of tracking. Your history is stored in this browser, so keep using the same browser to see it.</p></section>`;
+}
+
+function renderNav() {
+  const current = ui.screen === "day" ? "progress" : ui.screen;
+  const tab = (screen, label) => `<button type="button" data-action="nav" data-screen="${screen}" ${current === screen ? 'aria-current="page"' : ""}>${label}</button>`;
+  return `<nav class="nav"><div class="nav-inner">${tab("today", "Today")}${tab("progress", "Progress")}${tab("guide", "Guide")}</div></nav>`;
+}
+
+function render() {
+  const now = new Date();
+  const data = load(now);
+  const active = activeDateKey(now);
+  shownStamp = boundaryStamp(now);
+  if (!ui.viewMonth) ui.viewMonth = active.slice(0, 7);
+  let body = "";
+  if (ui.screen === "progress") body = renderProgress(data, active);
+  else if (ui.screen === "guide") body = renderGuide();
+  else if (ui.screen === "day") body = renderDay(data, ui.selectedDate);
+  else body = renderToday(data, now);
+  document.getElementById("app").innerHTML = `<main class="app">${body}</main>${renderNav()}`;
+}
+
+function toggleHabit(date, habitId) {
+  const now = new Date();
+  const data = load(now);
+  const active = activeDateKey(now);
+  if (!HABITS.some((habit) => habit.id === habitId)) return;
+  if (date < data.startDate || date > active) return;
+  if (!data.days[date]) data.days[date] = blankDay();
+  const next = !data.days[date][habitId];
+  data.days[date][habitId] = next;
+  save();
+  if (next && typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(8);
+  render();
+}
+
+function onClick(event) {
+  const button = event.target.closest("[data-action]");
+  if (!button || button.disabled) return;
+  const action = button.dataset.action;
+  if (action === "toggle") {
+    toggleHabit(button.dataset.date, button.dataset.habit);
+    return;
+  }
+  if (action === "nav") {
+    ui.screen = button.dataset.screen;
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (action === "open-day") {
+    const now = new Date();
+    const active = activeDateKey(now);
+    const date = button.dataset.date;
+    if (date === active) ui.screen = "today";
+    else {
+      ui.selectedDate = date;
+      ui.screen = "day";
+    }
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (action === "month") {
+    ui.viewMonth = shiftMonth(ui.viewMonth, Number(button.dataset.delta));
+    render();
+  }
+}
+
+function boot() {
+  const root = document.getElementById("app");
+  root.addEventListener("click", onClick);
+  root.addEventListener("change", (event) => {
+    if (event.target.id !== "habit-range") return;
+    ui.habitRange = event.target.value;
+    render();
+    document.getElementById("habit-range").focus({ preventScroll: true });
+  });
+  render();
+  window.setInterval(() => {
+    if (boundaryStamp(new Date()) !== shownStamp) render();
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && boundaryStamp(new Date()) !== shownStamp) render();
+  });
+}
+
+const api = {
+  HABITS,
+  GRACE_HOURS,
+  formatDate,
+  activeDateKey,
+  blankDay,
+  habitDone,
+  doneCount,
+  dayComplete,
+  rate,
+  currentStreak,
+  longestStreak,
+  buildStats,
+  dayStatus,
+  freshState,
+};
+
+if (typeof document !== "undefined") boot();
+
+if (typeof module !== "undefined" && module.exports) module.exports = api;
