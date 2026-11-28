@@ -361,8 +361,6 @@ h1 {
   line-height: 1;
 }
 
-.month-nav:disabled { opacity: 0.35; cursor: default; }
-
 .cal {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));

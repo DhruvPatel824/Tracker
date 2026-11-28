@@ -357,9 +357,7 @@ function renderCalendar(data, active) {
     const today = key === active ? " is-today" : "";
     return `<button type="button" class="cal-day ${status}${today}" data-action="open-day" data-date="${key}" aria-label="${esc(prettyDate(key))}, ${STATUS_LABELS[status] || status}" ${key === active ? 'aria-current="date"' : ""} ${disabled ? "disabled" : ""}>${index + 1}<span class="status-mark" aria-hidden="true">${STATUS_MARKS[status] || ""}</span></button>`;
   }).join("");
-  const startMonth = data.startDate.slice(0, 7);
-  const activeMonth = active.slice(0, 7);
-  return `<section class="panel"><div class="month-bar"><button type="button" class="month-nav" data-action="month" data-delta="-1" aria-label="Previous month" ${month <= startMonth ? "disabled" : ""}>‹</button><h2 id="calendar-month" tabindex="-1">${esc(prettyMonth(month))}</h2><button type="button" class="month-nav" data-action="month" data-delta="1" aria-label="Next month" ${month >= activeMonth ? "disabled" : ""}>›</button></div><div class="dow">${WEEKDAYS.map((day) => `<span>${day}</span>`).join("")}</div><div class="cal">${blanks}${cells}</div><ul class="legend"><li><span class="swatch complete" aria-hidden="true">✓</span> Complete</li><li><span class="swatch partial" aria-hidden="true">◐</span> Partial</li><li><span class="swatch missed" aria-hidden="true">–</span> Missed</li></ul></section>`;
+  return `<section id="progress-calendar" class="panel"><div class="month-bar"><button type="button" class="month-nav" data-action="month" data-delta="-1" aria-label="Previous month">‹</button><h2 id="calendar-month">${esc(prettyMonth(month))}</h2><button type="button" class="month-nav" data-action="month" data-delta="1" aria-label="Next month">›</button></div><div class="dow">${WEEKDAYS.map((day) => `<span>${day}</span>`).join("")}</div><div class="cal">${blanks}${cells}</div><ul class="legend"><li><span class="swatch complete" aria-hidden="true">✓</span> Complete</li><li><span class="swatch partial" aria-hidden="true">◐</span> Partial</li><li><span class="swatch missed" aria-hidden="true">–</span> Missed</li></ul></section>`;
 }
 
 function renderProgress(data, active) {
@@ -468,9 +466,10 @@ function onClick(event) {
   if (action === "month") {
     const delta = button.dataset.delta;
     ui.viewMonth = shiftMonth(ui.viewMonth, Number(delta));
-    render();
-    const nextControl = document.querySelector(`.month-nav[data-delta="${delta}"]:enabled`);
-    (nextControl || document.getElementById("calendar-month")).focus({ preventScroll: true });
+    const now = new Date();
+    document.getElementById("progress-calendar").outerHTML = renderCalendar(load(now), activeDateKey(now));
+    document.querySelector(`.month-nav[data-delta="${delta}"]`).focus({ preventScroll: true });
+    document.getElementById("announcement").textContent = prettyMonth(ui.viewMonth);
   }
 }
 
