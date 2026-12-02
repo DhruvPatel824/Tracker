@@ -7,7 +7,7 @@ const HABITS = [
   { id: "reading", name: "Reading", hint: "15 pages" },
   { id: "deepwork", name: "Deep work", hint: "Homework and other" },
   { id: "workout", name: "Workout", hint: "Jump rope or basketball, and 10 pushups morning and night" },
-  { id: "darshan", name: "Watch Guruhari darshan" },
+  { id: "darshan", name: "Watch Guruhari darshan", weekday: 0 },
   { id: "katha", name: "Listen to katha" },
 ];
 
@@ -51,6 +51,14 @@ function activeDateKey(now) {
   return formatDate(now.getHours() < GRACE_HOURS ? addDays(now, -1) : now);
 }
 
+function habitScheduled(habit, date) {
+  return habit.weekday === undefined || parseDate(date).getDay() === habit.weekday;
+}
+
+function scheduledHabits(date) {
+  return HABITS.filter((habit) => habitScheduled(habit, date));
+}
+
 function blankDay() {
   return Object.fromEntries(HABITS.map((habit) => [habit.id, false]));
 }
@@ -61,11 +69,11 @@ function habitDone(data, date, id) {
 }
 
 function doneCount(data, date) {
-  return HABITS.filter((habit) => habitDone(data, date, habit.id)).length;
+  return scheduledHabits(date).filter((habit) => habitDone(data, date, habit.id)).length;
 }
 
 function dayComplete(data, date) {
-  return doneCount(data, date) === HABITS.length;
+  return doneCount(data, date) === scheduledHabits(date).length;
 }
 
 function datesInWindow(active, start, days) {
@@ -78,11 +86,12 @@ function datesInWindow(active, start, days) {
   return keys;
 }
 
-function rate(data, active, start, days, predicate) {
+function rate(data, active, start, days, predicate, scheduled = () => true) {
   const keys = datesInWindow(active, start, days);
   let done = 0;
   let total = 0;
   keys.forEach((key) => {
+    if (!scheduled(key)) return;
     const complete = predicate(key);
     if (key === active && !complete) return;
     total += 1;
@@ -92,36 +101,30 @@ function rate(data, active, start, days, predicate) {
   return { done, total, percent: Math.round((done / total) * 100) };
 }
 
-function currentStreak(data, active, start, predicate) {
-  let cursor = parseDate(active);
+function currentStreak(data, active, start, predicate, scheduled = () => true) {
   let count = 0;
-  if (predicate(active)) {
-    count = 1;
-    cursor = addDays(cursor, -1);
-  } else {
-    cursor = addDays(cursor, -1);
-  }
-  while (formatDate(cursor) >= start && predicate(formatDate(cursor))) {
-    count += 1;
-    cursor = addDays(cursor, -1);
+  for (let cursor = parseDate(active); formatDate(cursor) >= start; cursor = addDays(cursor, -1)) {
+    const key = formatDate(cursor);
+    if (!scheduled(key)) continue;
+    if (predicate(key)) count += 1;
+    else if (key !== active) break;
   }
   return count;
 }
 
-function longestStreak(data, active, start, predicate) {
+function longestStreak(data, active, start, predicate, scheduled = () => true) {
   let best = 0;
   let run = 0;
-  let cursor = parseDate(start);
   const end = parseDate(active);
-  while (cursor <= end) {
+  for (let cursor = parseDate(start); cursor <= end; cursor = addDays(cursor, 1)) {
     const key = formatDate(cursor);
+    if (!scheduled(key)) continue;
     if (predicate(key)) {
       run += 1;
       if (run > best) best = run;
-    } else if (key !== active) {
+    } else {
       run = 0;
     }
-    cursor = addDays(cursor, 1);
   }
   return best;
 }
@@ -137,11 +140,12 @@ function dayPredicate(data) {
 function buildStats(data, active) {
   const start = data.startDate;
   const yearStart = active.slice(0, 4) + "-01-01";
-  function since(first, predicate) {
+  function since(first, predicate, scheduled = () => true) {
     let done = 0;
     let total = 0;
     for (let cursor = parseDate(first); formatDate(cursor) <= active; cursor = addDays(cursor, 1)) {
       const key = formatDate(cursor);
+      if (!scheduled(key)) continue;
       const complete = predicate(key);
       if (key === active && !complete) break;
       total += 1;
@@ -163,14 +167,15 @@ function buildStats(data, active) {
     },
     habits: HABITS.map((habit) => {
       const predicate = habitPredicate(data, habit.id);
+      const scheduled = (date) => habitScheduled(habit, date);
       return {
         ...habit,
-        percent30: rate(data, active, start, 30, predicate),
-        d7: rate(data, active, start, 7, predicate),
-        ytd: since(ytdStart, predicate),
-        all: since(start, predicate),
-        streak: currentStreak(data, active, start, predicate),
-        best: longestStreak(data, active, start, predicate),
+        percent30: rate(data, active, start, 30, predicate, scheduled),
+        d7: rate(data, active, start, 7, predicate, scheduled),
+        ytd: since(ytdStart, predicate, scheduled),
+        all: since(start, predicate, scheduled),
+        streak: currentStreak(data, active, start, predicate, scheduled),
+        best: longestStreak(data, active, start, predicate, scheduled),
       };
     }),
   };
@@ -178,7 +183,7 @@ function buildStats(data, active) {
 
 function dayStatus(data, key, active) {
   const count = doneCount(data, key);
-  if (count === HABITS.length) return "complete";
+  if (count === scheduledHabits(key).length) return "complete";
   if (count > 0) return "partial";
   if (key === active) return "open";
   if (key < data.startDate) return "before";
@@ -268,31 +273,31 @@ function shiftMonth(monthKey, delta) {
 }
 
 function renderHabits(data, date) {
-  return `<ul class="habits">${HABITS.map((habit) => {
+  return `<ul class="habits">${scheduledHabits(date).map((habit) => {
     const done = habitDone(data, date, habit.id);
     const hint = habit.hint ? `<span id="hint-${habit.id}" class="habit-hint">${esc(habit.hint)}</span>` : "";
     return `<li><button type="button" class="habit${done ? " done" : ""}" data-action="toggle" data-date="${date}" data-habit="${habit.id}" aria-pressed="${done}" aria-label="${esc(habit.name)}"${hint ? ` aria-describedby="hint-${habit.id}"` : ""}><span class="box" aria-hidden="true"></span><span><span class="habit-name">${esc(habit.name)}</span>${hint}</span></button></li>`;
   }).join("")}</ul>`;
 }
 
-function ringOffset(count) {
-  return 100 * (HABITS.length - count) / HABITS.length;
+function ringOffset(count, total) {
+  return 100 * (total - count) / total;
 }
 
-function renderScore(count, note) {
-  const complete = count === HABITS.length;
-  const ring = `<circle class="ring-fg" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="${ringOffset(count)}" transform="rotate(-90 18 18)"></circle>`;
-  return `<section class="score"><svg class="ring${complete ? " complete" : ""}" viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-bg" cx="18" cy="18" r="15.5"></circle>${ring}</svg><div class="score-copy"><div class="score-count">${count} of ${HABITS.length}</div><div class="score-note">${esc(note)}</div></div></section>`;
+function renderScore(count, total, note) {
+  const complete = count === total;
+  const ring = `<circle class="ring-fg" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="${ringOffset(count, total)}" transform="rotate(-90 18 18)"></circle>`;
+  return `<section class="score"><svg class="ring${complete ? " complete" : ""}" viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-bg" cx="18" cy="18" r="15.5"></circle>${ring}</svg><div class="score-copy"><div class="score-count">${count} of ${total}</div><div class="score-note">${esc(note)}</div></div></section>`;
 }
 
 function todayNote(data, active) {
   const predicate = dayPredicate(data);
-  if (predicate(active)) return "All eight done";
+  if (predicate(active)) return "All habits done";
   const streak = currentStreak(data, active, data.startDate, predicate);
   if (streak > 0) return `${streak} day streak`;
   const best = longestStreak(data, active, data.startDate, predicate);
   if (best > 0) return `Best streak was ${best} days`;
-  return "A full day is all eight";
+  return "Finish all scheduled habits";
 }
 
 function renderToday(data, now) {
@@ -302,13 +307,14 @@ function renderToday(data, now) {
     ? `<p class="grace now">Past midnight. ${esc(prettyDate(active))} stays open until 2:00 AM.</p>`
     : `<p class="grace">Late night still counts. The day turns over at 2:00 AM.</p>`;
   const note = todayNote(data, active);
-  return `<p class="brand">Daily</p><h1 tabindex="-1">${esc(prettyDate(active))}</h1>${renderScore(doneCount(data, active), note)}${grace}${renderHabits(data, active)}`;
+  return `<p class="brand">Daily</p><h1 tabindex="-1">${esc(prettyDate(active))}</h1>${renderScore(doneCount(data, active), scheduledHabits(active).length, note)}${grace}${renderHabits(data, active)}`;
 }
 
 function renderDay(data, date) {
   const count = doneCount(data, date);
-  const note = count === HABITS.length ? "All eight done" : "Tap a habit to update this day";
-  return `<button type="button" class="back" data-action="nav" data-screen="progress">Back to Progress</button><p class="brand">Edit day</p><h1 tabindex="-1">${esc(prettyDate(date))}</h1>${renderScore(count, note)}${renderHabits(data, date)}`;
+  const total = scheduledHabits(date).length;
+  const note = count === total ? "All habits done" : "Tap a habit to update this day";
+  return `<button type="button" class="back" data-action="nav" data-screen="progress">Back to Progress</button><p class="brand">Edit day</p><h1 tabindex="-1">${esc(prettyDate(date))}</h1>${renderScore(count, total, note)}${renderHabits(data, date)}`;
 }
 
 function renderWeek(data, active) {
@@ -316,6 +322,7 @@ function renderWeek(data, active) {
   const head = `<div class="dow">${keys.map((key) => `<span>${WEEKDAYS[parseDate(key).getDay()]}</span>`).join("")}</div>`;
   const rows = HABITS.map((habit) => {
     const dots = keys.map((key) => {
+      if (!habitScheduled(habit, key)) return '<span aria-hidden="true"></span>';
       const status = habitCellStatus(data, key, active, habit.id);
       const disabled = status === "future" || status === "before";
       const label = `${habit.name} on ${prettyDate(key)}, ${STATUS_LABELS[status] || status}`;
@@ -346,16 +353,16 @@ function renderCalendar(data, active) {
 function renderProgress(data, active) {
   const stats = buildStats(data, active);
   const tile = (stat, label) => `<div class="tile"><div class="tile-value">${stat ? `${stat.percent}%` : "—"}</div><span class="tile-label">${label}</span>${stat ? `<span class="tile-label">${stat.done}/${stat.total} days</span>` : ""}</div>`;
-  return `<p class="brand">Daily</p><h1 tabindex="-1">Progress</h1><div class="summary"><div class="tile streak"><div class="tile-value">${stats.overall.streak}</div><span class="tile-label">day streak${stats.overall.best ? ` · best ${stats.overall.best}` : ""}</span></div>${tile(stats.overall.d7, "7 days")}${tile(stats.overall.d30, "30 days")}${tile(stats.overall.d90, "90 days")}${tile(stats.overall.ytd, "Year to date")}${tile(stats.overall.all, "Since I started")}</div><p class="footnote">Full days, counting from ${esc(shortDate(data.startDate))}. An open day counts once all eight habits are checked or the day ends. Today is ${doneCount(data, active)} of ${HABITS.length}.</p>${renderWeek(data, active)}${renderCalendar(data, active)}`;
+  return `<p class="brand">Daily</p><h1 tabindex="-1">Progress</h1><div class="summary"><div class="tile streak"><div class="tile-value">${stats.overall.streak}</div><span class="tile-label">day streak${stats.overall.best ? ` · best ${stats.overall.best}` : ""}</span></div>${tile(stats.overall.d7, "7 days")}${tile(stats.overall.d30, "30 days")}${tile(stats.overall.d90, "90 days")}${tile(stats.overall.ytd, "Year to date")}${tile(stats.overall.all, "Since I started")}</div><p class="footnote">Full days, counting from ${esc(shortDate(data.startDate))}. An open day counts once all scheduled habits are checked or the day ends. Today is ${doneCount(data, active)} of ${scheduledHabits(active).length}.</p>${renderWeek(data, active)}${renderCalendar(data, active)}`;
 }
 
 function renderGuide() {
   return `<p class="brand">Daily</p><h1 tabindex="-1">How to use it</h1>
     <section class="panel guide"><h2>Check in each day</h2>
     <p>Open Today and tap each habit when you finish it. Tap it again to undo a check. For Reading, check it after 15 pages. For Workout, use the daily checklist note as your guide.</p>
-    <p>A fresh checklist opens at 2:00 a.m. local time. The previous day stays open until then.</p></section>
+    <p>Watch Guruhari darshan is scheduled for Sundays. A fresh checklist opens at 2:00 a.m. local time. The previous day stays open until then.</p></section>
     <section class="panel guide"><h2>See your consistency</h2>
-    <p>Open Progress for your current and best full-day streaks and the share of days you finished all eight habits. Compare the last 7, 30, or 90 days, the current calendar year, or your history since you started.</p>
+    <p>Open Progress for your current and best full-day streaks and the share of days you finished all scheduled habits. Compare the last 7, 30, or 90 days, the current calendar year, or your history since you started.</p>
     <p>This week shows each habit’s daily checkmarks for the current week. Streaks count consecutive days, and an open day can still extend your streak.</p>
     <p>Use Previous and Next or swipe across the calendar to browse months. Tap a date to update past checkmarks. Counts begin on your first day of tracking. Your history is stored in this browser, so keep using the same browser to see it.</p></section>`;
 }
@@ -385,7 +392,9 @@ function toggleHabit(button) {
   const now = new Date();
   const data = load(now);
   const active = activeDateKey(now);
-  if (!HABITS.some((habit) => habit.id === habitId)) return;
+  const scheduled = scheduledHabits(date);
+  if (!scheduled.some((habit) => habit.id === habitId)) return;
+  const total = scheduled.length;
   if (date < data.startDate || date > active) return;
   if (!data.days[date]) data.days[date] = blankDay();
   const next = !data.days[date][habitId];
@@ -396,15 +405,15 @@ function toggleHabit(button) {
   if (ui.screen === "today" && date === active) {
     button.classList.toggle("done", next);
     button.setAttribute("aria-pressed", String(next));
-    document.querySelector(".ring").classList.toggle("complete", count === HABITS.length);
-    document.querySelector(".ring-fg").setAttribute("stroke-dashoffset", ringOffset(count));
-    document.querySelector(".score-count").textContent = `${count} of ${HABITS.length}`;
+    document.querySelector(".ring").classList.toggle("complete", count === total);
+    document.querySelector(".ring-fg").setAttribute("stroke-dashoffset", ringOffset(count, total));
+    document.querySelector(".score-count").textContent = `${count} of ${total}`;
     document.querySelector(".score-note").textContent = todayNote(data, date);
   } else {
     render();
     document.querySelector(`[data-action="toggle"][data-habit="${habitId}"]`)?.focus({ preventScroll: true });
   }
-  document.getElementById("announcement").textContent = `${count} of ${HABITS.length} habits complete`;
+  document.getElementById("announcement").textContent = `${count} of ${total} habits complete`;
 }
 
 function onClick(event) {
